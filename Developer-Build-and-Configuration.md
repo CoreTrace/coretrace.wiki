@@ -4,132 +4,193 @@
 
 ## Build System Overview
 
-CoreTrace is a CMake C++20 project (`cmake_minimum_required(VERSION 3.11)`).
-
-Main target:
-
-- executable: `ctrace`
-
-Dependency integration is split between `FetchContent` and `ExternalProject`.
-
-## Dependencies Pulled by CMake
-
-### FetchContent
-
-- `nlohmann/json` (v3.11.3 archive)
-- `coretrace-stack-analyzer` (Git, `main`)
-- `coretrace-log` (Git, `main`)
-- `cpp-httplib` (Git tag `v0.14.3`)
-
-### ExternalProject
-
-- `tscancode` (Git `master`, built in its own external directory)
-- `flawfinder` (Git `master`)
+CoreTrace is a CMake C++20 project producing a single executable, `ctrace`. Dependencies are
+integrated through `FetchContent` and `ExternalProject`, one CMake module per dependency in
+`cmake/`.
 
 ## Local Build Commands
 
 ```bash
-cd /Users/hugopayet/Desktop/CLaude/coretrace
 mkdir -p build && cd build
-cmake .. -DPARSER_TYPE=CLI11 -DUSE_THREAD_SANITIZER=OFF -DUSE_ADDRESS_SANITIZER=OFF
+cmake .. -DUSE_THREAD_SANITIZER=OFF -DUSE_ADDRESS_SANITIZER=OFF
 make -j4
-```
-
-Run smoke check:
-
-```bash
 ./ctrace --help
 ```
 
 ## CMake Options
 
-- `PARSER_TYPE`: `Getopt` or `CLI11` (default `CLI11`)
-- `USE_THREAD_SANITIZER`: `ON|OFF`
-- `USE_ADDRESS_SANITIZER`: `ON|OFF`
-- `USE_EXTERNAL_CLI11`: download/link external CLI11 when parser type is CLI11
+| Option | Default | Effect |
+|---|---|---|
+| `USE_THREAD_SANITIZER` | `OFF` | Build with ThreadSanitizer |
+| `USE_ADDRESS_SANITIZER` | `OFF` | Build with AddressSanitizer |
+| `CORETRACE_WERROR` | `ON` | Treat compiler warnings as errors |
+| `USE_EXTERNAL_CLI11` | `OFF` | Fetch CLI11 instead of using the vendored header |
+| `ENABLE_TSCANCODE` | `OFF` | Build tscancode as an external project |
+| `ENABLE_FLAWFINDER` | `OFF` | Build flawfinder as an external project |
+| `ENABLE_PYTHON_ANALYZER` | `OFF` | Build the Python analyzer as a bundled standalone binary |
+| `CORETRACE_VERSION_OVERRIDE` | — | Force the embedded version string |
+| `CORETRACE_PYTHON_ANALYZER_SOURCE_DIR` | — | Build a local analyzer checkout instead of the pinned tag |
 
-Sanitizer note:
+ThreadSanitizer and AddressSanitizer cannot be enabled together.
 
-- ThreadSanitizer and AddressSanitizer should not be enabled together.
+The CLI parser backend is no longer selectable: `PARSER_TYPE`, the getopt backend and the parser
+factory are gone, and CLI11 is used directly in `src/App/Config.cpp`.
 
-## Parser Backend Selection
+## Dependencies
 
-Factory logic (`createArgumentParser`) chooses:
+### FetchContent
 
-- `GetoptArgumentParser` when `USE_GETOPT` is defined
-- `CLI11ArgumentParser` otherwise
+| Dependency | Pin |
+|---|---|
+| `nlohmann/json` | `v3.11.3` (release archive) |
+| `coretrace-stack-analyzer` | `v0.22.0` |
+| `coretrace-log` | `main` |
+| `cpp-httplib` | `v0.14.3` |
+| `CLI11` (when `USE_EXTERNAL_CLI11=ON`) | `v2.3.2` |
 
-`USE_GETOPT` is set when CMake `PARSER_TYPE=Getopt`.
+### ExternalProject (opt-in)
 
-## Formatting and CI Checks
+| Dependency | Pin | Option |
+|---|---|---|
+| `coretrace-TscanCode` | `master` | `ENABLE_TSCANCODE` |
+| `flawfinder` | `master` | `ENABLE_FLAWFINDER` |
+| `coretrace-python-analyzer` | pinned tag | `ENABLE_PYTHON_ANALYZER` |
 
-Local scripts:
+`cmake/ikos.cmake` exists but its `include()` is commented out of `CMakeLists.txt`: IKOS is not
+built by default.
+
+## Versioning
+
+Version resolution is centralized at configure time (`cmake/CoreTraceVersion.cmake`):
+
+- release builds receive an explicit version string from CI, so published binaries print the
+  exact GitHub release tag;
+- local Git builds resolve it from `git describe --tags --dirty --always --match 'v*'`;
+- without Git metadata the build falls back to `dev`.
 
 ```bash
-./scripts/format.sh
-./scripts/format-check.sh
+cmake .. -DCORETRACE_VERSION_OVERRIDE=v0.74.0
+./ctrace --version
 ```
 
-CMake targets:
+## Bundled Python Analyzer
+
+`-DENABLE_PYTHON_ANALYZER=ON` builds
+[coretrace-python-analyzer](https://github.com/CoreTrace/coretrace-python-analyzer) into a
+standalone executable with [Nuitka](https://nuitka.net), staged in `build/libexec/coretrace/`
+and installed to `<prefix>/libexec/coretrace/`. It embeds its own Python runtime, so people
+running `ctrace` need neither Python nor any package.
+
+Building it needs Python ≥ 3.11 with Nuitka (`python3 -m pip install nuitka`), a C compiler, and
+`patchelf` on Linux.
 
 ```bash
+cmake .. -DENABLE_PYTHON_ANALYZER=ON -DPython3_EXECUTABLE=/path/to/python3
+```
+
+## Release Artifacts
+
+The Linux release archives (amd64, arm64) run on any distribution with glibc 2.34 or newer:
+RHEL 9 and its rebuilds (Rocky, Alma), Amazon Linux 2023, Ubuntu 22.04+, Debian 12+, Fedora 35+.
+
+- `ctrace` is built on Ubuntu 22.04 and carries its own libstdc++.
+- The Python analyzer is built on Rocky Linux 9.
+- Each archive is unpacked and run on bare Rocky Linux 9, Ubuntu 22.04, Debian 12 and
+  Ubuntu 24.04 images, with no compiler and no LLVM, before it is published.
+- Each architecture builds on a native runner (`ubuntu-24.04` and `ubuntu-24.04-arm`): emulating
+  arm64 through QEMU took about 25 minutes for the LLVM-linked analyzer, native takes a few.
+
+## CI
+
+| Workflow | What it does |
+|---|---|
+| `build.yml` | Builds on `ubuntu-24.04` and `macos-14` with LLVM/Clang 20 and `ENABLE_PYTHON_ANALYZER=ON`, then runs the `-h` smoke test, `ctest`, and the F7 async harness |
+| `clang-format.yml` | Installs clang-format 17 and runs `scripts/format-check.sh` |
+| `license-compliance.yml` | Enforces Apache-2.0 header integrity |
+| `release-binaries.yml` | Builds and validates the Linux release archives, then attaches them to the GitHub release |
+
+The F7 async harness (`tests/BTP-STACK-ANALYZER-F7`) drives cppcheck and the stack analyzer in
+both scheduling modes and compares diagnostic fingerprints. Its speed-up assertion is disabled
+in CI (`--min-speedup-ratio 0`): a timing claim is not reliable on a shared runner, and the
+fingerprints are the point.
+
+Warnings are errors in CI (`CORETRACE_WERROR=ON`, the default).
+
+## Formatting
+
+```bash
+./scripts/format.sh          # format in place
+./scripts/format-check.sh    # verify only
 cmake --build build --target format
 cmake --build build --target format-check
 ```
 
-CI currently checks:
-
-- `clang-format` workflow installs clang-format 17 and runs `scripts/format-check.sh`
-- `build` workflow builds on Linux and macOS, and runs `./ctrace -h`
-
-## LLVM and Toolchain Notes
-
-Project workflows install LLVM/Clang 20 in CI for Linux and macOS builds.
-
-For local parity with CI, prefer LLVM 20 toolchains when working on stack-analyzer integration.
+Target version: `clang-format` 17, the version used in CI.
 
 ## Configuration Flow and Precedence
 
-### CLI entry path
+Every input path — config file, HTTP request, CLI — fills the same `ProgramConfig`
+(`include/Config/config.hpp`) through the same loader, so validation and normalization are
+identical everywhere.
 
-1. Parse CLI options into `ArgumentManager`.
-2. If `--tool-config` exists, load JSON into `ProgramConfig` first.
-3. Apply CLI commands (`ConfigProcessor`) afterward.
+```
+built-in defaults  <  config file (--config / params.config)  <  CLI options / request params
+                                                              ↓
+                                                     shipped defaults fill what is still empty
+```
 
-Result: CLI flags/options override overlapping values loaded from `tool-config`.
+1. `buildConfig()` parses the command line with CLI11 from the option table in
+   `src/App/Config.cpp`. Each entry declares its CLI spelling, its kind, and the config section
+   and key it lands in — the help text is generated from that same table.
+2. When `--config` is given, the file is loaded first.
+3. CLI values are turned into a sectioned JSON document and applied through
+   `applyToolConfigObject()`, the loader the file goes through.
+4. `applyShippedDefaults()` fills what remains empty, see
+   [Shipped Defaults](Developer-Architecture-and-Extensibility#shipped-defaults).
 
-### HTTP API entry path (`POST /api`)
+Loader diagnostics name the internal section key; they are rewritten to the option the user
+typed (CLI) or the flat parameter the client sent (HTTP) before being shown.
 
-1. Apply boolean request fields.
-2. If `tool_config` is provided, load JSON.
-3. Apply request string/list fields afterward.
+The configuration loader never exits the process: it returns an error that the front end turns
+into an exit code (`1` for a usage or configuration error).
 
-Result: explicit request string/list values can override loaded file values.
+## Config File Structure
 
-## `tool-config` Supported Structure
+The file is sectioned, one section per struct of `ProgramConfig`: `analysis`, `files`, `output`,
+`runtime`, `server`, `stack_analyzer`, `tools`, plus a `schema_version` gate (currently `1`).
 
-Current loader supports:
+`config/tool-config.json` is the canonical default file, and `docs/configuration.md` is the
+full reference: type, default, allowed values, impact and CLI equivalent for every key. It is
+kept next to the code rather than duplicated here.
 
-- Root:
-  - `invoke`
-  - `input`
-- Analyzer section at either:
-  - `stack_analyzer`
-  - or `tools.ctrace_stack_analyzer`
+Relative paths in the file are resolved from the config file's directory.
 
-Supported analyzer keys include:
+### Deprecated spellings
 
-- Paths: `compile_commands`, `resource_model`, `escape_model`, `buffer_model`
-- Booleans: `demangle`, `timing`, `include_compdb_deps`, `quiet`
-- Scalars: `stack_limit`, `analysis-profile`/`analysis_profile`, `smt*` keys
-- Lists: `smt-rules`/`smt_rules`, `entry_points`
+The pre-section layout still loads, and each occurrence prints a
+`Deprecated config key '<key>' in '<where>': use '<canonical>'.` warning:
 
-Path values in config file are resolved relative to the config file directory.
+| Legacy | Replacement |
+|---|---|
+| root `invoke` | `analysis.invoke` |
+| root `input` | `files.input` |
+| root stack-analyzer keys | `stack_analyzer.*` |
+| `tools.ctrace_stack_analyzer.*` | `stack_analyzer.*` |
 
-## Runtime Assumptions to Keep in Mind
+Inside the file, precedence is: the `stack_analyzer` section, then the legacy root keys, then
+the legacy `tools` entry.
 
-- Some tool executables are invoked with specific paths/commands in implementation.
-- `cppcheck` path is hardcoded to `/opt/homebrew/bin/cppcheck` in current code.
-- Environment/runtime setup therefore affects which tools can actually execute.
+### External tool paths
+
+```json
+"tools": {
+  "paths": { "cppcheck": "/usr/local/bin/cppcheck" },
+  "args":  { "cppcheck": ["--disable=style"] }
+}
+```
+
+A path may be a bare command name resolved through `PATH`, or an absolute path. Tools absent
+from the map fall back to their own name. `args` are appended verbatim **after** the options
+CoreTrace derives, so they can override them.
 
 [Back to Home](Home)
