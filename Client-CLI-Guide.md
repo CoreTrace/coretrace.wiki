@@ -12,10 +12,12 @@ impact) lives in `docs/configuration.md` in the repository and is not duplicated
 
 ## Quickstart (Build + Help)
 
+Build `ctrace` with the commands of the README's
+[BUILD](https://github.com/CoreTrace/coretrace#build) section. The examples below run from the
+`build/` directory:
+
 ```bash
-mkdir -p build && cd build
-cmake .. -DUSE_THREAD_SANITIZER=OFF -DUSE_ADDRESS_SANITIZER=OFF
-make -j4
+cd build
 ./ctrace --help
 ./ctrace --version
 ```
