@@ -8,14 +8,12 @@ CoreTrace is a CMake C++20 project producing a single executable, `ctrace`. Depe
 integrated through `FetchContent` and `ExternalProject`, one CMake module per dependency in
 `cmake/`.
 
-## Local Build Commands
+## Local Build
 
-```bash
-mkdir -p build && cd build
-cmake .. -DUSE_THREAD_SANITIZER=OFF -DUSE_ADDRESS_SANITIZER=OFF
-make -j4
-./ctrace --help
-```
+The build commands live in one place: the README's
+[BUILD](https://github.com/CoreTrace/coretrace#build) section, for Ubuntu 24.04 and macOS. They
+configure with Ninja and pass `LLVM_DIR`, `Clang_DIR` and `CLANG_EXECUTABLE` for LLVM/Clang 20,
+as CI does; without those paths, CMake can pick another LLVM, or none.
 
 ## CMake Options
 
@@ -69,8 +67,9 @@ Version resolution is centralized at configure time (`cmake/CoreTraceVersion.cma
 - without Git metadata the build falls back to `dev`.
 
 ```bash
-cmake .. -DCORETRACE_VERSION_OVERRIDE=v0.74.0
-./ctrace --version
+cmake -S . -B build -DCORETRACE_VERSION_OVERRIDE=v0.74.0
+cmake --build build
+./build/ctrace --version
 ```
 
 ## Bundled Python Analyzer
@@ -81,12 +80,9 @@ standalone executable with [Nuitka](https://nuitka.net), staged in `build/libexe
 and installed to `<prefix>/libexec/coretrace/`. It embeds its own Python runtime, so people
 running `ctrace` need neither Python nor any package.
 
-Building it needs Python ≥ 3.11 with Nuitka (`python3 -m pip install nuitka`), a C compiler, and
-`patchelf` on Linux.
-
-```bash
-cmake .. -DENABLE_PYTHON_ANALYZER=ON -DPython3_EXECUTABLE=/path/to/python3
-```
+Building it needs Python ≥ 3.11 with Nuitka, a C compiler, and `patchelf` on Linux. The README's
+[BUILD](https://github.com/CoreTrace/coretrace#build) section gives the commands, with the
+Nuitka version CI tests.
 
 ## Release Artifacts
 
