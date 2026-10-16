@@ -19,6 +19,10 @@ Endpoints:
 
 ## Transport Behavior
 
+- **Binding.** The host is resolved once, and only its first address is bound, which the log
+  gives (`::1` for `localhost` on macOS): connect to that address, or use the same name. When
+  that address and port are already in use, the server exits with code 1. On macOS, a server on
+  `0.0.0.0` and another on `127.0.0.1` can still share a port.
 - **Body limit.** Requests carry a file list, not file contents, so the body is capped at
   `server.max_body_bytes` (default 1 MiB). A larger body is rejected by the HTTP layer.
 - **CORS is opt-in.** No `Access-Control-Allow-Origin` header is sent unless `server.cors_origin`
@@ -26,22 +30,29 @@ Endpoints:
   server also answers preflight with `POST, OPTIONS` and `Content-Type`.
 - **Shutting down.** While a graceful shutdown is in progress, `/api` answers `503` with
   `error.code=ServerShuttingDown`, and `OPTIONS` answers `503`.
-- **Bad body.** A body that is not valid JSON, or an exception while handling the request,
-  answers `400` with `error.code=InvalidRequest`.
+- **Bad body.** A body that is not valid JSON, or not a JSON object, answers `400` with
+  `error.code=InvalidRequest`.
+- **Server failures.** An unexpected exception, or a resource of the server's side that is not
+  available (an IPC socket nobody listens on), answers `500` with `error.code=InternalError`;
+  the details are only in the server's log.
+- **Encoding.** Bytes that are not UTF-8, in the request or in a tool's output, are replaced by
+  U+FFFD in the answer, which is always valid JSON.
 
-Both settings live in the `server` section of the config file; there is no CLI flag for them.
+`server.max_body_bytes` and `server.cors_origin` live in the `server` section of the config
+file; there is no CLI flag for them.
 
 ## Request Contract (`POST /api`)
 
-Top-level request fields:
+The request is a JSON object with these top-level fields:
 
-- `proto` (string, optional; echoed back, default `coretrace-1.0`)
-- `id` (number, optional; echoed back, default `0`)
-- `type` (not validated by the handler)
+- `proto` (string, **required**): `coretrace-1.0`. Any other value, or none, answers `400`
+  with `error.code=UnsupportedProtocol`.
+- `id` (any JSON value, optional; echoed back, default `0`)
+- `type` (string, optional): `request` when given, else `400` `InvalidRequest`
 - `method` (string) — only `run_analysis` is supported
 - `params` (object)
 
-An unknown `method` answers `status=error` with `error.code=UnknownMethod`.
+An unknown `method` answers `400` with `error.code=UnknownMethod`.
 
 ## `params` for `run_analysis`
 
@@ -65,7 +76,8 @@ path for all three. `docs/configuration.md` documents the semantics of each targ
 | `entry_points` | `files.entry_points` | list |
 | `compile_commands` | `files.compile_commands` | string |
 | `include_compdb_deps` | `files.include_compdb_deps` | bool |
-| `async` | `runtime.async` | bool |
+| `jobs` | `runtime.jobs` | uint (`0` one per core, the default; `1` sequential) |
+| `async` | `runtime.async` | bool, deprecated: use `jobs` |
 | `ipc_path` | `runtime.ipc_path` | string |
 | `timing` | `stack_analyzer.timing` | bool |
 | `analysis_profile` | `stack_analyzer.analysis_profile` | string |
@@ -101,7 +113,9 @@ are dropped. `input` items are themselves split on commas, so
 
 ### Validation
 
-A wrong JSON type answers `status=error` with `error.code=InvalidParams`. Loader diagnostics are
+As the config file does, a request rejects the parameters it does not know: an unknown
+parameter, a wrong JSON type or a value out of range answers `400` with
+`error.code=InvalidParams`. Loader diagnostics are
 rewritten to name the flat parameter the client sent rather than the internal section key.
 Deprecated config-file spellings found in a `config` file are logged as warnings, not errors.
 
@@ -146,17 +160,20 @@ bundled tools found next to the server's `ctrace` binary fill whatever the reque
 
 | Code | HTTP | Meaning |
 |---|---|---|
-| `InvalidRequest` | 400 | Body is not valid JSON, or the handler threw |
-| `UnknownMethod` | 200 | `method` is not `run_analysis` |
-| `InvalidParams` | 200 | Parameter type/validation failure, bad `ipc` value, or a `config` file that failed to load |
-| `NoAnalysisSelected` | 200 | None of `static_analysis`, `dynamic_analysis`, `invoke` selected |
-| `InvalidInput` | 200 | Input resolution failed (e.g. a `.json` input that is not a compile database) |
-| `MissingInput` | 200 | Resolution produced no source file |
+| `InvalidRequest` | 400 | Body is not valid JSON or not a JSON object, or `type` is not `request` |
+| `UnsupportedProtocol` | 400 | `proto` is missing or is not `coretrace-1.0` |
+| `UnknownMethod` | 400 | `method` is not `run_analysis` |
+| `InvalidParams` | 400 | Unknown parameter, type/validation failure, bad `ipc` value, or a `config` file that failed to load |
+| `NoAnalysisSelected` | 400 | None of `static_analysis`, `dynamic_analysis`, `invoke` selected |
+| `InvalidInput` | 400 | Input resolution failed (e.g. a `.json` input that is not a compile database) |
+| `MissingInput` | 400 | Resolution produced no source file |
+| `DynamicAnalysisDisabled` | 403 | Dynamic analysis, or the runtime analyzer, without `--serve-allow-dynamic` on the server |
+| `InternalError` | 500 | A failure on the server's side; the details are only in its log |
 | `ServerShuttingDown` | 503 | Server is closing and rejects new `/api` work |
 | `Unauthorized` | 403 | `/shutdown` token missing or invalid |
 
-Application-level errors are returned inside a `200` envelope; only transport-level failures
-change the HTTP status.
+The HTTP status tells the kind of error: 400 for an invalid request, 403 for a refused one, 500
+for a server failure. The body still carries the error object, with its `code` and `message`.
 
 ## Shutdown Endpoint (`POST /shutdown`)
 
@@ -204,21 +221,25 @@ jq -r '.result.gate.exit_code' response.json
 jq -r '.result.diagnostics_summary_total' response.json
 ```
 
-## Example: Parallel Scheduling (`async=true`)
+## Example: Parallel Scheduling (`jobs`)
 
-`async=true` enables internal parallel tool scheduling; it does not create a background job API,
-and the response is still returned synchronously.
+`jobs` sets how many tool runs go at the same time (`0`, the default, is one per core; `1` runs
+them one after another). It does not create a background job API: the response is still
+returned synchronously. `async`, its former spelling, is deprecated.
 
 ```bash
 curl -X POST http://127.0.0.1:8080/api \
   -H "Content-Type: application/json" \
   -d '{
+    "proto": "coretrace-1.0",
+    "id": 2,
+    "type": "request",
     "method": "run_analysis",
     "params": {
       "input": "./tests/buffer_overflow.cc,./tests/null_pointer.c",
       "static_analysis": true,
       "invoke": ["flawfinder", "tscancode"],
-      "async": true
+      "jobs": 4
     }
   }'
 ```
