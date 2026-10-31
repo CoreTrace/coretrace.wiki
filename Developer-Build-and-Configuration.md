@@ -41,8 +41,9 @@ in `external/CLI11.hpp` (2.5.0).
 | Dependency | Pin |
 |---|---|
 | `nlohmann/json` | `v3.11.3` (release archive) |
-| `coretrace-stack-analyzer` | `v0.22.0` |
-| `coretrace-log` | `main` |
+| `coretrace-stack-analyzer` | `v0.23.1` |
+| `coretrace-concurrency-analyzer` | `v0.7.1` |
+| `coretrace-log` | `v1.0.0` |
 | `cpp-httplib` | `v0.14.3` |
 
 ### ExternalProject (opt-in)
