@@ -22,7 +22,6 @@ as CI does; without those paths, CMake can pick another LLVM, or none.
 | `USE_THREAD_SANITIZER` | `OFF` | Build with ThreadSanitizer |
 | `USE_ADDRESS_SANITIZER` | `OFF` | Build with AddressSanitizer |
 | `CORETRACE_WERROR` | `ON` | Treat compiler warnings as errors |
-| `USE_EXTERNAL_CLI11` | `OFF` | Fetch CLI11 instead of using the vendored header |
 | `ENABLE_TSCANCODE` | `OFF` | Build tscancode as an external project |
 | `ENABLE_FLAWFINDER` | `OFF` | Build flawfinder as an external project |
 | `ENABLE_PYTHON_ANALYZER` | `OFF` | Build the Python analyzer as a bundled standalone binary |
@@ -32,7 +31,8 @@ as CI does; without those paths, CMake can pick another LLVM, or none.
 ThreadSanitizer and AddressSanitizer cannot be enabled together.
 
 The CLI parser backend is no longer selectable: `PARSER_TYPE`, the getopt backend and the parser
-factory are gone, and CLI11 is used directly in `src/App/Config.cpp`.
+factory are gone, and CLI11 is used directly in `src/App/Config.cpp`, from the header vendored
+in `external/CLI11.hpp` (2.5.0).
 
 ## Dependencies
 
@@ -44,7 +44,6 @@ factory are gone, and CLI11 is used directly in `src/App/Config.cpp`.
 | `coretrace-stack-analyzer` | `v0.22.0` |
 | `coretrace-log` | `main` |
 | `cpp-httplib` | `v0.14.3` |
-| `CLI11` (when `USE_EXTERNAL_CLI11=ON`) | `v2.3.2` |
 
 ### ExternalProject (opt-in)
 
